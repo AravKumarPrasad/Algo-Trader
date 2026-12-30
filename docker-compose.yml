@@ -1,0 +1,49 @@
+# Production-shaped stack. PostgreSQL is reachable only on the internal Docker network.
+# For local dev access to the DB from the host, add docker-compose.dev.yml explicitly.
+name: algo-trader
+
+services:
+  db:
+    image: timescale/timescaledb:2.31.0-pg17   # pinned (D-005); bump deliberately, restore needs the same version
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+      TIMESCALEDB_TELEMETRY: "off"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: &logging
+      driver: json-file
+      options: {max-size: "10m", max-file: "5"}
+    networks: [internal]
+
+  app:
+    build: .
+    image: algo-trader:latest
+    restart: unless-stopped
+    env_file:
+      - path: ${ENV_FILE:-.env}
+        required: true
+    environment:
+      ALGO_CONFIG: /app/config/config.yaml
+    volumes:
+      - applogs:/app/logs
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+    networks: [internal]
+
+volumes:
+  pgdata:
+  applogs:
+
+networks:
+  internal:
